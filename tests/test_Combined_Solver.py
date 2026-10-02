@@ -74,19 +74,29 @@ def test_bivariate():
     assert np.max(np.abs(g(roots[:,0],roots[:,1]))) < tol2
 
 def test_high_dim():
-    f1 = lambda x1, x2, x3, x4, x5: np.cos(x1) + x5 - 1
-    f2 = lambda x1, x2, x3, x4, x5: np.cos(x2) + x4 - 2
-    f3 = lambda x1, x2, x3, x4, x5: np.cos(x3) + x3 - 3
-    f4 = lambda x1, x2, x3, x4, x5: np.cos(x4) + x2 - 4
-    f5 = lambda x1, x2, x3, x4, x5: np.cos(x5) + x1 - 5
+    """Four variables, where the solver stops running the quadratic check.
 
-    a = [0]*5
-    b = [2*np.pi]*5
+    solvePolyRecursive gates that check on Ms[0].ndim <= 3, so dimension 4 is the first
+    one to skip it, and dimension 5 covers no branch that 4 does not. The 0.4**dim zoom
+    floor, the 2**dim volume ratio, 16 way subdivision and a 4x4 linear system are all
+    exercised here as well.
 
-    roots = yr.solve([f1,f2,f3,f4,f5],a,b)
+    The system is triangular: x1 = 0.5, then x2 = 0.75 - x1^2, x3 = x1*x2, x4^2 = x3 + 0.5.
+    """
+    f1 = lambda x1, x2, x3, x4: x1 - 0.5
+    f2 = lambda x1, x2, x3, x4: x2 + x1**2 - 0.75
+    f3 = lambda x1, x2, x3, x4: x3 - x1*x2
+    f4 = lambda x1, x2, x3, x4: x4**2 - x3 - 0.5
 
-    assert len(roots) == 1
-    assert np.max([np.abs(f(*[roots[:,i] for i in range(5)])) for f in [f1,f2,f3,f4,f5]]) < tol2
+    a = [-1]*4
+    b = [1]*4
+
+    roots = yr.solve([f1,f2,f3,f4],a,b)
+
+    assert len(roots) == 2
+    assert_same_points(roots, np.array([[0.5, 0.5, 0.25, -np.sqrt(0.75)],
+                                        [0.5, 0.5, 0.25,  np.sqrt(0.75)]]))
+    assert np.max([np.abs(f(*[roots[:,i] for i in range(4)])) for f in [f1,f2,f3,f4]]) < tol2
 
 # Test MultiCheb and MultiPower
 def test_multiCheb_multiPower():
@@ -228,9 +238,8 @@ def test_exact_option():
     """
 
     THIS_DIR = Path(__file__).resolve().parent          # .../tests
-    ROOT_DIR = THIS_DIR.parent                          # repo root (if tests/ is at root)
-    actual_roots_path = ROOT_DIR / "Polished_results" / "polished_2.3.npy"
-    chebfun_roots_path = ROOT_DIR / "Chebfun_results" / "test_roots_2.3.csv"
+    actual_roots_path = THIS_DIR / "Polished_results" / "polished_2.3.npy"
+    chebfun_roots_path = THIS_DIR / "Chebfun_results" / "test_roots_2.3.csv"
 
     f = lambda x,y: np.sin(4*(x + y/10 + np.pi/10))
     g = lambda x,y: np.cos(2*(x-2*y+ np.pi/7))

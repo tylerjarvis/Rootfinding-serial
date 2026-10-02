@@ -1,10 +1,16 @@
+"""Coefficient-tensor polynomial types used throughout yroots.
+
+Defines :class:`MultiCheb` and :class:`MultiPower` (both subclasses of the
+:class:`Polynomial` base) for representing multivariate polynomials by their
+coefficient tensor, plus the small helpers used to evaluate them efficiently.
+"""
 import numpy as np
 from scipy.signal import convolve
 from numpy.polynomial import chebyshev as cheb
 from numpy.polynomial import polynomial as poly
 
 def slice_top(matrix_shape):
-    ''' Gets the n-d slices needed to slice a matrix into the top corner of another.
+    """Gets the n-d slices needed to slice a matrix into the top corner of another.
 
     Parameters
     ----------
@@ -14,26 +20,26 @@ def slice_top(matrix_shape):
     -------
     slices : list
         Each value of the list is a slice of the matrix in some dimension. It is exactly the size of matrix_shape.
-    '''
+    """
     slices = list()
     for i in matrix_shape:
         slices.append(slice(0,i))
     return tuple(slices)
 
 def match_size(a,b):
-    '''
-    Matches the shape of two matrixes.
+    """
+    Matches the shape of two matrices.
 
     Parameters
     ----------
     a, b : ndarray
-        Matrixes whose size is to be matched.
+        Matrices whose size is to be matched.
 
     Returns
     -------
     a, b : ndarray
-        Matrixes of equal size.
-    '''
+        Matrices of equal size.
+    """
     new_shape = np.maximum(a.shape, b.shape)
 
     a_new = np.zeros(new_shape)
@@ -45,35 +51,40 @@ def match_size(a,b):
 ############ Fast polynomial evaluation functions ############
 
 def polyval(x, cc):
-    c0 = cc[-1]
-    for i in range(2, len(cc) + 1):
-        c0 = cc[-i] + c0*x
-    return c0
+    """Horner evaluation of a power-basis polynomial along the leading axis of ``cc``.
 
-def polyval2(x, cc):
+    Parameters
+    ----------
+    x : numpy array
+        Points at which to evaluate.
+    cc : numpy array
+        Coefficient array whose first axis indexes the polynomial degree.
+
+    Returns
+    -------
+    numpy array
+        Polynomial values, with the leading degree axis consumed.
+    """
     c0 = cc[-1]
     for i in range(2, len(cc) + 1):
         c0 = cc[-i] + c0*x
     return c0
 
 def chebval(x, cc):
-    if len(cc) == 1:
-        c0 = cc[0]
-        c1 = np.zeros_like(c0)
-    elif len(cc) == 2:
-        c0 = cc[0]
-        c1 = cc[1]
-    else:
-        x2 = 2*x
-        c0 = cc[-2]
-        c1 = cc[-1]
-        for i in range(3, len(cc) + 1):
-            tmp = c0
-            c0 = cc[-i] - c1
-            c1 = tmp + c1*x2
-    return c0 + c1*x
+    """Clenshaw evaluation of a Chebyshev-basis polynomial along the leading axis of ``cc``.
 
-def chebval2(x, cc):
+    Parameters
+    ----------
+    x : numpy array
+        Points at which to evaluate.
+    cc : numpy array
+        Coefficient array whose first axis indexes the Chebyshev degree.
+
+    Returns
+    -------
+    numpy array
+        Polynomial values, with the leading degree axis consumed.
+    """
     if len(cc) == 1:
         c0 = cc[0]
         c1 = np.zeros_like(c0)
@@ -93,59 +104,49 @@ def chebval2(x, cc):
 ################################################
 
 class Polynomial(object):
-    '''
-    Superclass for MultiPower and MultiCheb. Contains methods and attributes
-    that are applicable to both subclasses.
+    """Superclass for :class:`MultiPower` and :class:`MultiCheb`.
 
     Attributes
     ----------
-    coeff
-        The coefficient matrix represented in the object.
-    dim
-        The number of dimensions of the coefficient matrix
-    shape
-        The shape of the coefficient matrix
-    lead_term
-        The polynomial term with the largest total degree
-    degree
-        The total degree of the lead_term
-    lead_coeff
-        The coeff of the lead_term
+    coeff : numpy array
+        The coefficient tensor of the polynomial.
+    dim : int
+        The number of dimensions of the coefficient tensor.
+    shape : tuple of int
+        The shape of the coefficient tensor.
+    jac : list of numpy array or None
+        Cached partial derivatives, populated on the first call to :meth:`grad`.
 
     Parameters
     ----------
-    coeff : ndarray
-        Coefficients of the polynomial
+    coeff : numpy array
+        Coefficients of the polynomial.
     clean_zeros : bool
-        Default is True. If True, all extra rows, columns, etc of all zeroes are
-        removed from matrix of coefficients.
-
-    Methods
-    -------
-    clean_coeff
-        Removes extra rows, columns, etc of zeroes from end of matrix of coefficients
-    match_size
-        Matches the shape of two matrices.
-    __call__
-        Evaluates a polynomial at a certain point.
-    __eq__
-        Checks if two polynomials are equal.
-    __ne__
-        Checks if two polynomials are not equal.
-
-    '''
+        Defaults to True. If True, trailing rows/columns/etc. of all-zero
+        coefficients are trimmed from ``coeff``.
+    """
     def __init__(self, coeff, clean_zeros = True):
 
         if isinstance(coeff,list):
             coeff = np.array(coeff)
-        if isinstance(coeff,np.ndarray):
-            self.coeff = coeff
-            # If coeff has integer coefficients,
-            # cast as numpy floats for jit compilation
-            if coeff.dtype == np.int32 or coeff.dtype == np.int64:
-                coeff = coeff.astype(np.float64)
-        else:
-            raise ValueError('Invalid input for Polynomial class object')
+        if not isinstance(coeff,np.ndarray):
+            raise ValueError("Invalid input for Polynomial class object: the coefficients must "
+                             "be a list or numpy array of real numbers, but a "
+                             f"{type(coeff).__name__} was given")
+        if not np.issubdtype(coeff.dtype, np.number) or np.issubdtype(coeff.dtype, np.complexfloating):
+            raise ValueError("Invalid input for Polynomial class object: the coefficients must "
+                             f"be real numbers, but an array of dtype '{coeff.dtype}' was given")
+        if coeff.ndim == 0:
+            raise ValueError("Invalid input for Polynomial class object: the coefficients must "
+                             "have at least one dimension, but a 0-dimensional array was given. "
+                             "Use np.array([c]) for the constant polynomial c")
+        if coeff.size == 0:
+            raise ValueError("Invalid input for Polynomial class object: the coefficients must "
+                             f"contain at least one entry, but an empty array of shape {coeff.shape} "
+                             "was given")
+        if coeff.dtype != np.float64:
+            coeff = coeff.astype(np.float64)
+        self.coeff = coeff
         if clean_zeros:
             self.clean_coeff()
         self.dim = self.coeff.ndim
@@ -153,9 +154,7 @@ class Polynomial(object):
         self.jac = None
 
     def clean_coeff(self):
-        """
-        Get rid of any zeros on the outside of the coefficient matrix.
-        """
+        """Get rid of any zeros on the outside of the coefficient matrix."""
         for cur_axis in range(self.coeff.ndim):
             change = True
             while change:
@@ -174,7 +173,7 @@ class Polynomial(object):
                     change = True
 
     def __call__(self, points):
-        '''
+        """
         Evaluates the polynomial at the given point. This method is overridden
         by the MultiPower and MultiCheb classes, so this definition only
         checks if the polynomial can be evaluated at the given point.
@@ -186,9 +185,11 @@ class Polynomial(object):
 
         Returns
         -------
-         : numpy array
-            valued of the polynomial at the given points
-        '''
+        points : numpy array
+            The validated/reshaped input points. Subclasses (:class:`MultiCheb`,
+            :class:`MultiPower`) override :meth:`__call__` to return the polynomial values
+            themselves; the base implementation only normalizes the input.
+        """
         points = np.array(points)
         if points.ndim == 0:
             points = np.array([points])
@@ -205,7 +206,7 @@ class Polynomial(object):
         return points
     
     def grad(self, point):
-        '''
+        """
         Evaluates the gradient of the polynomial at the given point. This method is overridden
         by the MultiPower and MultiCheb classes, so this definition only
         checks if the polynomial can be evaluated at the given point.
@@ -219,24 +220,59 @@ class Polynomial(object):
         -------
         grad : ndarray
             Gradient of the polynomial at the given point.
-        '''
+        """
         if len(point) != self.dim:
             raise ValueError('Cannot evaluate polynomial in {} variables at point {}'\
             .format(self.dim, point))
 
-    def __eq__(self,other):
-        '''
-        check if coeff matrix is the same.
-        '''
+    def matched_coeffs(self, other):
+        """Line up this polynomial's coefficients with another's for a binary operation.
+
+        Two polynomials can be combined coefficient by coefficient only when they are in
+        the same basis and have the same number of variables. Shapes may still differ --
+        one polynomial may carry higher degree terms than the other -- so the smaller
+        tensor is zero padded up to the larger.
+
+        Parameters
+        ----------
+        other : object
+            The right hand operand. Anything that is not a polynomial of this same class
+            and dimension is rejected.
+
+        Returns
+        -------
+        tuple of numpy array, or None
+            The two coefficient tensors, padded to a common shape, or None when ``other``
+            is not a compatible operand. Callers return ``NotImplemented`` on None so
+            python raises its own TypeError for the operator.
+        """
+        # A different class means a different basis: adding the tensors of a MultiCheb and
+        # a MultiPower gives a polynomial that is neither of them.
+        if type(other) is not type(self):
+            return None
+        # match_size broadcasts a lower dimensional tensor across the missing axes, which
+        # silently turns a polynomial in one variable into a different one in two.
+        if self.dim != other.dim:
+            return None
         if self.shape != other.shape:
+            return match_size(self.coeff, other.coeff)
+        return self.coeff, other.coeff
+
+    def __eq__(self,other):
+        """Check if the polynomials are the same, in basis, dimension and coefficients."""
+        if not isinstance(other, Polynomial):
+            return NotImplemented
+        matched = self.matched_coeffs(other)
+        if matched is None:      # different basis or different number of variables
             return False
-        return np.allclose(self.coeff, other.coeff)
+        return np.allclose(*matched)
 
     def __ne__(self,other):
-        '''
-        check if coeff matrix is not the same.
-        '''
-        return not (self == other)
+        """Check if coeff matrix is not the same."""
+        result = self.__eq__(other)
+        if result is NotImplemented:
+            return result
+        return not result
 
     def __repr__(self):
         return str(self.coeff)
@@ -256,11 +292,11 @@ class MultiCheb(Polynomial):
     Examples
     --------
 
-    To represent 4*T_2(x) + 1T_3(x) (using Chebyshev polynomials of the first kind):
+    To represent 4*T_2(x) + 1*T_3(x) (using Chebyshev polynomials of the first kind):
 
     >>> f = yroots.MultiCheb([0,0,4,1])
     >>> print(f)
-    [-4.   0.   5.5  0.   0.   0.   3. ]
+    [0. 0. 4. 1.]
 
 
     Parameters
@@ -276,7 +312,7 @@ class MultiCheb(Polynomial):
         super(MultiCheb, self).__init__(coeff, clean_zeros)
 
     def __add__(self,other):
-        '''Addition of two MultiCheb polynomials.
+        """Addition of two MultiCheb polynomials.
 
         Parameters
         ----------
@@ -287,16 +323,23 @@ class MultiCheb(Polynomial):
         MultiCheb
             The sum of the coeff of self and coeff of other.
 
-        '''
-        if self.shape != other.shape:
-            new_self, new_other = match_size(self.coeff,other.coeff)
-        else:
-            new_self, new_other = self.coeff, other.coeff
+        
+
+        The result is trimmed to its own degree rather than kept at the operands' shape, so it may
+        come back smaller than either of them -- subtracting a polynomial from itself gives the
+        zero polynomial, of shape (1,)*dim, not a zero filled array. That keeps ``shape`` and
+        ``__eq__`` agreeing on which polynomial this is. Pass ``clean_zeros=False`` to the
+        constructor to build one that keeps its padding.
+        """
+        matched = self.matched_coeffs(other)
+        if matched is None:
+            return NotImplemented
+        new_self, new_other = matched
 
         return MultiCheb(new_self + new_other)
 
     def __sub__(self,other):
-        '''
+        """
         Subtraction of two MultiCheb polynomials.
 
         Parameters
@@ -307,15 +350,22 @@ class MultiCheb(Polynomial):
         -------
         MultiCheb
             The coeff values are the result of self.coeff - other.coeff.
-        '''
-        if self.shape != other.shape:
-            new_self, new_other = match_size(self.coeff,other.coeff)
-        else:
-            new_self, new_other = self.coeff, other.coeff
-        return MultiCheb((new_self - (new_other)), clean_zeros = False)
+        
+
+        The result is trimmed to its own degree rather than kept at the operands' shape, so it may
+        come back smaller than either of them -- subtracting a polynomial from itself gives the
+        zero polynomial, of shape (1,)*dim, not a zero filled array. That keeps ``shape`` and
+        ``__eq__`` agreeing on which polynomial this is. Pass ``clean_zeros=False`` to the
+        constructor to build one that keeps its padding.
+        """
+        matched = self.matched_coeffs(other)
+        if matched is None:
+            return NotImplemented
+        new_self, new_other = matched
+        return MultiCheb((new_self - (new_other)))
     
     def __call__(self, points):
-        '''
+        """
         Evaluates the polynomial at the given point.
 
         Parameters
@@ -327,13 +377,13 @@ class MultiCheb(Polynomial):
         -------
         c : numpy array
             values of the polynomial at the given points
-        '''
+        """
         points = super(MultiCheb, self).__call__(points)
 
         c = self.coeff
         n = c.ndim
         cc = c.reshape(c.shape + (1,)*points.ndim)
-        c = chebval2(points[:,0],cc)
+        c = chebval(points[:,0],cc)
         for i in range(1,n):
             c = chebval(points[:,i],c)
         if len(c) == 1:
@@ -342,7 +392,7 @@ class MultiCheb(Polynomial):
             return c
         
     def evaluate_grid(self, xyz):
-        '''
+        """
         Evaluates the Chebyshev polynomial on a grid of points, very efficiently.
 
         Parameters
@@ -353,25 +403,25 @@ class MultiCheb(Polynomial):
 
         Returns
         -------
-        values: complex
+        values : numpy array
             The polynomial evaluated at all of the points in the grid determined by
-            the axis values
-        '''
+            the axis values. Returns a scalar when the grid contains a single point.
+        """
 
         xyz = super(MultiCheb, self).__call__(xyz)
 
         c = self.coeff
         for i in range(xyz.shape[1]):
-            cc = c.reshape(c.shape + (1,)*xyz[:,i].ndim)
-            c = chebval2(xyz[:,i] ,cc)
+            cc = c.reshape(c.shape + (1,)*xyz[:, i].ndim)
+            c = chebval(xyz[:, i], cc)
 
-        if np.product(c.shape)==1:
+        if np.prod(c.shape)==1:
             return c[0]
         else:
             return c
 
     def grad(self, point):
-        '''
+        """
         Evaluates the gradient of the polynomial at the given point.
 
         Parameters
@@ -383,10 +433,10 @@ class MultiCheb(Polynomial):
         -------
         out : ndarray
             Gradient of the polynomial at the given point.
-        '''
+        """
         super(MultiCheb, self).__call__(point)
 
-        out = np.empty(self.dim,dtype="complex_")
+        out = np.empty(self.dim,dtype=np.float64)
         if self.jac is None:
             jac = list()
             for i in range(self.dim):
@@ -441,7 +491,7 @@ class MultiPower(Polynomial):
         super(MultiPower, self).__init__(coeff, clean_zeros)
 
     def __add__(self,other):
-        '''Addition of two MultiPower polynomials.
+        """Addition of two MultiPower polynomials.
 
         Parameters
         ----------
@@ -452,15 +502,22 @@ class MultiPower(Polynomial):
         MultiPower object
             The sum of the coeff of self and coeff of other.
 
-        '''
-        if self.shape != other.shape:
-            new_self, new_other = match_size(self.coeff,other.coeff)
-        else:
-            new_self, new_other = self.coeff, other.coeff
-        return MultiPower((new_self + new_other), clean_zeros = False)
+        
+
+        The result is trimmed to its own degree rather than kept at the operands' shape, so it may
+        come back smaller than either of them -- subtracting a polynomial from itself gives the
+        zero polynomial, of shape (1,)*dim, not a zero filled array. That keeps ``shape`` and
+        ``__eq__`` agreeing on which polynomial this is. Pass ``clean_zeros=False`` to the
+        constructor to build one that keeps its padding.
+        """
+        matched = self.matched_coeffs(other)
+        if matched is None:
+            return NotImplemented
+        new_self, new_other = matched
+        return MultiPower((new_self + new_other))
 
     def __sub__(self,other):
-        '''
+        """
         Subtraction of two MultiPower polynomials.
 
         Parameters
@@ -472,15 +529,22 @@ class MultiPower(Polynomial):
         MultiPower
             The coeff values are the result of self.coeff - other.coeff.
 
-        '''
-        if self.shape != other.shape:
-            new_self, new_other = match_size(self.coeff,other.coeff)
-        else:
-            new_self, new_other = self.coeff, other.coeff
-        return MultiPower((new_self - (new_other)), clean_zeros = False)
+        
+
+        The result is trimmed to its own degree rather than kept at the operands' shape, so it may
+        come back smaller than either of them -- subtracting a polynomial from itself gives the
+        zero polynomial, of shape (1,)*dim, not a zero filled array. That keeps ``shape`` and
+        ``__eq__`` agreeing on which polynomial this is. Pass ``clean_zeros=False`` to the
+        constructor to build one that keeps its padding.
+        """
+        matched = self.matched_coeffs(other)
+        if matched is None:
+            return NotImplemented
+        new_self, new_other = matched
+        return MultiPower((new_self - (new_other)))
 
     def __mul__(self,other):
-        '''
+        """
         Multiplication of two MultiPower polynomials.
 
         Parameters
@@ -492,16 +556,16 @@ class MultiPower(Polynomial):
         MultiPower object
             The result of self*other.
 
-        '''
-        if self.shape != other.shape:
-            new_self, new_other = match_size(self.coeff,other.coeff)
-        else:
-            new_self, new_other = self.coeff, other.coeff
+        """
+        matched = self.matched_coeffs(other)
+        if matched is None:
+            return NotImplemented
+        new_self, new_other = matched
 
         return MultiPower(convolve(new_self, new_other))
     
     def __call__(self, points):
-        '''
+        """
         Evaluates the polynomial at the given point.
 
         Parameters
@@ -511,15 +575,15 @@ class MultiPower(Polynomial):
 
         Returns
         -------
-        __call__: complex
-            value of the polynomial at the given point
-        '''
+        c : numpy array
+            values of the polynomial at the given points
+        """
         points = super(MultiPower, self).__call__(points)
 
         c = self.coeff
         n = c.ndim
         cc = c.reshape(c.shape + (1,)*points.ndim)
-        c = polyval2(points[:,0],cc)
+        c = polyval(points[:,0],cc)
         for i in range(1,n):
             c = polyval(points[:,i],c)
         if len(c) == 1:
@@ -528,7 +592,7 @@ class MultiPower(Polynomial):
             return c
     
     def evaluate_grid(self, xyz):
-        '''
+        """
         Evaluates the Power polynomial on a grid of points, very efficiently.
 
         Parameters
@@ -539,25 +603,25 @@ class MultiPower(Polynomial):
 
         Returns
         -------
-        values: complex
+        values : numpy array
             The polynomial evaluated at all of the points in the grid determined by
-            the axis values
-        '''
+            the axis values. Returns a scalar when the grid contains a single point.
+        """
 
         xyz = super(MultiPower, self).__call__(xyz)
 
         c = self.coeff
         for i in range(xyz.shape[1]):
             cc = c.reshape(c.shape + (1,)*xyz[:,i].ndim)
-            c = polyval2(xyz[:,i] ,cc)
+            c = polyval(xyz[:,i] ,cc)
 
-        if np.product(c.shape)==1:
+        if np.prod(c.shape)==1:
             return c[0]
         else:
             return c
 
     def grad(self, point):
-        '''
+        """
         Evaluates the gradient of the polynomial at the given point.
 
         Parameters
@@ -569,10 +633,10 @@ class MultiPower(Polynomial):
         -------
         out : ndarray
             Gradient of the polynomial at the given point.
-        '''
+        """
         super(MultiPower, self).__call__(point)
 
-        out = np.empty(self.dim,dtype="complex_")
+        out = np.empty(self.dim,dtype=np.float64)
         if self.jac is None:
             jac = list()
             for i in range(self.dim):
@@ -585,7 +649,13 @@ class MultiPower(Polynomial):
 
         return out
     def to_cheb(self):
-        """ Returns the chebyshev coefficient matrix """
+        """Convert this power-basis polynomial's coefficients to the Chebyshev basis.
+
+        Returns
+        -------
+        cheb_coeffs : numpy array
+            The Chebyshev coefficient tensor equivalent to ``self.coeff``.
+        """
         def get_new_As(As):
             """ Finds the next transformation coefficients from the previous ones.
                 So if x^n = sum(As[i]*T_i(x)), x^(n+1) = sum(Bs[i]*T_i(x)).
